@@ -226,12 +226,6 @@ message** (its own and other bots' messages are skipped):
 
 ### 3️⃣ VPS or PC (Ubuntu)
 
-**Quick install:**
-
-```sh
-bash <(curl -fsSL http://bit.ly/43JqREw)
-```
-
 **Manual install:**
 
 1. **System deps:**
@@ -258,7 +252,7 @@ bash <(curl -fsSL http://bit.ly/43JqREw)
 4. **Clone & install:**
 
    ```sh
-   git clone https://github.com/lyfe00011/levanter botName
+   git clone https://github.com/itsmeehhh/levanter-xd botName
    cd botName
    yarn install
    ```
