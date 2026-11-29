@@ -1,8 +1,13 @@
+process.stderr.write('TRACE-START index.js\n');
 const { Client, logger } = require('./lib/client')
+process.stderr.write('TRACE client-required\n');
 const { DATABASE, VERSION } = require('./config')
+process.stderr.write('TRACE config-required\n');
 const { stopInstance } = require('./lib/pm2')
+process.stderr.write('TRACE pm2-required\n');
 
 const start = async () => {
+  process.stderr.write('TRACE start-called\n');
   logger.info(`levanter ${VERSION}`)
 
   try {
