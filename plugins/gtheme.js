@@ -165,7 +165,7 @@ function encodeChatThemePayload(Writer, proto, themeObj) {
 bot(
   {
     pattern: 'gtheme ?(.*)',
-    desc: 'Change group theme color or wallpaper (admins / owner only)',
+    desc: 'Change group theme color or wallpaper (bot owner only)',
     type: 'group',
     onlyGroup: true,
   },
@@ -205,29 +205,26 @@ bot(
       return
     }
 
-    // Group admins + owner only (same rule as Silana's version).
+    // Bot owner only.
     const meta = await message.groupMetadata(message.jid, true).catch(function () { return null })
     if (!meta) {
       await react('❌')
       return
     }
     const participants = meta.participants || []
-    const senderNum = normId(message.participant)
     const me = (conn.authState && conn.authState.creds ? conn.authState.creds.me : null) || conn.user || {}
     const botIds = {}
     if (normId(me.id)) botIds[normId(me.id)] = true
     if (normId(me.lid)) botIds[normId(me.lid)] = true
-    let isSenderAdmin = false
     let isBotAdmin = false
     for (let i = 0; i < participants.length; i++) {
       const p = participants[i]
       const admin = p.admin === 'admin' || p.admin === 'superadmin'
       if (!admin) continue
-      if (normId(p.id) === senderNum || normId(p.lid) === senderNum) isSenderAdmin = true
       if (botIds[normId(p.id)] || botIds[normId(p.lid)]) isBotAdmin = true
     }
     const isOwnerSender = message.fromMe || message.sudo
-    if (!isSenderAdmin && !isOwnerSender) {
+    if (!isOwnerSender) {
       await react('❌')
       return
     }
