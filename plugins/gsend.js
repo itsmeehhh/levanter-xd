@@ -1,0 +1,131 @@
+const { bot } = require('../lib/')
+const { Message } = require('../lib/class')
+const { randomBytes } = require('crypto')
+
+const pending = new Map()
+const PENDING_TTL = 120000
+
+function isOwner(message) {
+  return message.fromMe || message.sudo
+}
+
+function buildFakeMessage(message, targetJid, fullInner) {
+  const fakeCtx = {
+    session: message.id,
+    isGroup: true,
+    key: {
+      remoteJid: targetJid,
+      fromMe: true,
+      id: randomBytes(16).toString('hex').toUpperCase(),
+      participant: message.client.user.jid
+    },
+    participant: message.client.user.jid,
+    SUDO: true,
+    text: fullInner,
+    message: { conversation: fullInner },
+    type: 'conversation',
+    pushName: message.pushName || '',
+    username: message.username || '',
+    quoted: false,
+    isForwarded: false,
+    messageTimestamp: Math.floor(Date.now() / 1000),
+    mentions: []
+  }
+  return new Message(message.client, fakeCtx, true, message.client)
+}
+
+function computeMatch(fullInner, pattern) {
+  const m = fullInner.match(pattern)
+  if (!m) return ''
+  const v = m.length === 6 ? (m[3] === undefined ? m[4] : m[3]) : (m[2] === undefined ? m[3] : m[2])
+  return v || ''
+}
+
+function findCommand(commands, fullInner) {
+  for (const cmd of commands || []) {
+    if (!cmd.pattern || cmd.active === false) continue
+    if (cmd.fromMe === false) continue
+    if (cmd.name === 'gsend') continue
+    if (cmd.pattern.test(fullInner)) return cmd
+  }
+  return null
+}
+
+function sweepExpired() {
+  const now = Date.now()
+  for (const [jid, entry] of pending) {
+    if (now > entry.expiresAt) pending.delete(jid)
+  }
+}
+
+bot(
+  {
+    pattern: 'gsend ?(.*)',
+    desc: 'Run a command inside a chosen group (owner only)',
+    type: 'misc',
+  },
+  async (message, match, pluginContext) => {
+    if (!isOwner(message)) return
+    const inner = (match || '').trim()
+    if (!inner) {
+      return await message.send('Usage: .gsend <command>')
+    }
+    const prefix = (pluginContext && pluginContext.PREFIX) || '.'
+    const fullInner = inner.startsWith(prefix) ? inner : prefix + inner
+    const commands = (pluginContext && pluginContext.commands) || []
+    const cmd = findCommand(commands, fullInner)
+    if (!cmd) {
+      return await message.send('Unknown command: ' + fullInner)
+    }
+    const gids = await message.getGids()
+    const groups = []
+    for (const gid in gids) {
+      groups.push({ jid: gid, subject: gids[gid].subject || gid })
+    }
+    if (!groups.length) {
+      return await message.send('No groups found')
+    }
+    let list = ''
+    let i = 1
+    for (const g of groups) {
+      list += '*' + i + '. ' + g.subject + '*\n' + g.jid + '\n'
+      i++
+    }
+    sweepExpired()
+    pending.set(message.jid, { cmd, fullInner, groups, expiresAt: Date.now() + PENDING_TTL })
+    return await message.send(list.trim())
+  }
+)
+
+bot(
+  {
+    on: 'text',
+    fromMe: true,
+    type: 'gsend',
+    dontAddCommandList: true,
+  },
+  async (message, match, pluginContext) => {
+    if (!isOwner(message)) return
+    sweepExpired()
+    const entry = pending.get(message.jid)
+    if (!entry) return
+    if (Date.now() > entry.expiresAt) {
+      pending.delete(message.jid)
+      return await message.send('gsend expired, send .gsend again')
+    }
+    const text = (message.text || '').trim()
+    if (!/^\d+$/.test(text)) return
+    const n = parseInt(text, 10)
+    if (n < 1 || n > entry.groups.length) return
+    pending.delete(message.jid)
+    const target = entry.groups[n - 1]
+    try {
+      const fakeMsg = buildFakeMessage(message, target.jid, entry.fullInner)
+      const matchStr = computeMatch(entry.fullInner, entry.cmd.pattern)
+      await entry.cmd.function(fakeMsg, matchStr, pluginContext)
+      return await message.send('Done: ' + entry.fullInner + ' in ' + target.subject)
+    } catch (e) {
+      return await message.send('Failed: ' + (e && e.message ? e.message : e))
+    }
+  }
+)
