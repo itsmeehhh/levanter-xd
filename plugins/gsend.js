@@ -60,51 +60,13 @@ function sweepExpired() {
 }
 
 async function sendGroupList(message, fullInner, groups) {
-  const baileys = await import('baileys')
-  const sections = []
-  for (let i = 0; i < groups.length; i += ROWS_PER_SECTION) {
-    const chunk = groups.slice(i, i + ROWS_PER_SECTION)
-    const rows = []
-    for (let j = 0; j < chunk.length; j++) {
-      const n = i + j + 1
-      rows.push({ title: chunk[j].subject, description: chunk[j].jid, id: '.gsendpick ' + n })
-    }
-    sections.push({ title: groups.length > ROWS_PER_SECTION ? 'Groups ' + (i + 1) + '-' + (i + chunk.length) : 'Groups', rows })
+  let list = ''
+  let i = 1
+  for (const g of groups) {
+    list += '*' + i + '. ' + g.subject + '*\n' + g.jid + '\n'
+    i++
   }
-  const content = {
-    interactiveMessage: {
-      header: { title: 'Choose a group' },
-      body: { text: 'Run ' + fullInner + ' in a group' },
-      footer: { text: groups.length + ' groups' },
-      nativeFlowMessage: {
-        buttons: [
-          {
-            name: 'single_select',
-            buttonParamsJson: JSON.stringify({ title: 'Select group', sections })
-          }
-        ]
-      }
-    }
-  }
-  const userJid = (message.client.user && (message.client.user.id || message.client.user.jid)) || ''
-  const msg = baileys.generateWAMessageFromContent(message.jid, content, { userJid, upload: message.client.waUploadToServer })
-  await message.client.relayMessage(message.jid, msg.message, {
-    messageId: msg.key.id,
-    additionalNodes: [
-      {
-        tag: 'biz',
-        attrs: {},
-        content: [
-          {
-            tag: 'interactive',
-            attrs: { type: 'native_flow', v: '1' },
-            content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }]
-          }
-        ]
-      }
-    ]
-  })
-  return msg
+  return await message.send(list.trim())
 }
 
 async function runInGroup(message, pluginContext, entry, n) {
@@ -148,17 +110,7 @@ bot(
     }
     sweepExpired()
     pending.set(message.jid, { cmd, fullInner, groups, expiresAt: Date.now() + PENDING_TTL })
-    try {
-      return await sendGroupList(message, fullInner, groups)
-    } catch (e) {
-      let list = ''
-      let i = 1
-      for (const g of groups) {
-        list += '*' + i + '. ' + g.subject + '*\n' + g.jid + '\n'
-        i++
-      }
-      return await message.send(list.trim())
-    }
+    return await sendGroupList(message, fullInner, groups)
   }
 )
 
