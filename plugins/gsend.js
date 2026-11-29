@@ -4,7 +4,6 @@ const { randomBytes } = require('crypto')
 
 const pending = new Map()
 const PENDING_TTL = 120000
-const ROWS_PER_SECTION = 10
 
 function isOwner(message) {
   return message.fromMe || message.sudo
@@ -46,7 +45,7 @@ function findCommand(commands, fullInner) {
   for (const cmd of commands || []) {
     if (!cmd.pattern || cmd.active === false) continue
     if (cmd.fromMe === false) continue
-    if (cmd.name === 'gsend' || cmd.name === 'gsendpick') continue
+    if (cmd.name === 'gsend') continue
     if (cmd.pattern.test(fullInner)) return cmd
   }
   return null
@@ -56,28 +55,6 @@ function sweepExpired() {
   const now = Date.now()
   for (const [jid, entry] of pending) {
     if (now > entry.expiresAt) pending.delete(jid)
-  }
-}
-
-async function sendGroupList(message, fullInner, groups) {
-  let list = ''
-  let i = 1
-  for (const g of groups) {
-    list += '*' + i + '. ' + g.subject + '*\n' + g.jid + '\n'
-    i++
-  }
-  return await message.send(list.trim())
-}
-
-async function runInGroup(message, pluginContext, entry, n) {
-  const target = entry.groups[n - 1]
-  try {
-    const fakeMsg = buildFakeMessage(message, target.jid, entry.fullInner)
-    const matchStr = computeMatch(entry.fullInner, entry.cmd.pattern)
-    await entry.cmd.function(fakeMsg, matchStr, pluginContext)
-    return await message.send('Done: ' + entry.fullInner + ' in ' + target.subject)
-  } catch (e) {
-    return await message.send('Failed: ' + (e && e.message ? e.message : e))
   }
 }
 
@@ -108,31 +85,15 @@ bot(
     if (!groups.length) {
       return await message.send('No groups found')
     }
+    let list = ''
+    let i = 1
+    for (const g of groups) {
+      list += '*' + i + '. ' + g.subject + '*\n' + g.jid + '\n'
+      i++
+    }
     sweepExpired()
     pending.set(message.jid, { cmd, fullInner, groups, expiresAt: Date.now() + PENDING_TTL })
-    return await sendGroupList(message, fullInner, groups)
-  }
-)
-
-bot(
-  {
-    pattern: 'gsendpick ?(.*)',
-    desc: 'Pick a group for .gsend (owner only)',
-    type: 'misc',
-    dontAddCommandList: true,
-  },
-  async (message, match, pluginContext) => {
-    if (!isOwner(message)) return
-    const entry = pending.get(message.jid)
-    if (!entry) return
-    if (Date.now() > entry.expiresAt) {
-      pending.delete(message.jid)
-      return await message.send('gsend expired, send .gsend again')
-    }
-    const n = parseInt((match || '').trim(), 10)
-    if (!n || n < 1 || n > entry.groups.length) return
-    pending.delete(message.jid)
-    return await runInGroup(message, pluginContext, entry, n)
+    return await message.send(list.trim())
   }
 )
 
@@ -157,6 +118,14 @@ bot(
     const n = parseInt(text, 10)
     if (n < 1 || n > entry.groups.length) return
     pending.delete(message.jid)
-    return await runInGroup(message, pluginContext, entry, n)
+    const target = entry.groups[n - 1]
+    try {
+      const fakeMsg = buildFakeMessage(message, target.jid, entry.fullInner)
+      const matchStr = computeMatch(entry.fullInner, entry.cmd.pattern)
+      await entry.cmd.function(fakeMsg, matchStr, pluginContext)
+      return await message.send('Done: ' + entry.fullInner + ' in ' + target.subject)
+    } catch (e) {
+      return await message.send('Failed: ' + (e && e.message ? e.message : e))
+    }
   }
 )
