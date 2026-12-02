@@ -228,12 +228,14 @@ async function sendThemeToDm(conn, dmJid, msgBytes, baileys) {
   }
   if (!participants.length) throw new Error('no device encrypted')
   console.log('[GTHEME-DM] to=' + dmJid + ' devices=' + deviceJids.length + ' encrypted=' + participants.length)
+  const addressingMode = server === 'lid' ? 'lid' : 'pn'
   await conn.sendNode({
     tag: 'message',
     attrs: {
       id: baileys.generateMessageIDV2(me.id),
       to: dmJid,
       type: 'media',
+      addressing_mode: addressingMode,
     },
     content: [{
       tag: 'participants',
