@@ -176,6 +176,7 @@ async function sendThemeToDm(conn, dmJid, msgBytes, baileys) {
     throw new Error('sendNode unavailable')
   }
   const me = (conn.authState && conn.authState.creds ? conn.authState.creds.me : null) || conn.user || {}
+  const padded = baileys.writeRandomPadMax16(msgBytes)
   const dmStr = String(dmJid)
   const server = dmStr.split('@')[1] || 's.whatsapp.net'
   let deviceJids = [dmJid]
@@ -211,7 +212,7 @@ async function sendThemeToDm(conn, dmJid, msgBytes, baileys) {
     const jid = deviceJids[i]
     let enc = null
     try {
-      enc = await conn.signalRepository.encryptMessage({ jid: jid, data: msgBytes })
+      enc = await conn.signalRepository.encryptMessage({ jid: jid, data: padded })
     } catch (e) {
       continue
     }
