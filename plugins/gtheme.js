@@ -177,71 +177,20 @@ async function sendThemeToDm(conn, dmJid, msgBytes, baileys) {
   }
   const me = (conn.authState && conn.authState.creds ? conn.authState.creds.me : null) || conn.user || {}
   const padded = baileys.writeRandomPadMax16(msgBytes)
-  const dmStr = String(dmJid)
-  const server = dmStr.split('@')[1] || 's.whatsapp.net'
-  let deviceJids = [dmJid]
-  if (typeof conn.getUSyncDevices === 'function') {
-    try {
-      const devices = await Promise.race([
-        conn.getUSyncDevices([dmJid], true, true),
-        new Promise(function (resolve) { setTimeout(function () { resolve(null) }, 8000) }),
-      ])
-      if (devices && devices.length) {
-        const built = []
-        for (let i = 0; i < devices.length; i++) {
-          const d = devices[i]
-          if (!d || !d.user) continue
-          const dev = d.device
-          const full = d.user + ((dev !== undefined && dev !== null && dev !== 0) ? ':' + dev : '') + '@' + server
-          built.push(full)
-        }
-        if (built.length) deviceJids = [...new Set(built)]
-      }
-    } catch (e) {}
-  }
-  if (typeof conn.assertSessions === 'function') {
-    try {
-      await Promise.race([
-        conn.assertSessions(deviceJids, false),
-        new Promise(function (resolve) { setTimeout(function () { resolve(null) }, 8000) }),
-      ])
-    } catch (e) {}
-  }
-  const participants = []
-  for (let i = 0; i < deviceJids.length; i++) {
-    const jid = deviceJids[i]
-    let enc = null
-    try {
-      enc = await conn.signalRepository.encryptMessage({ jid: jid, data: padded })
-    } catch (e) {
-      continue
-    }
-    if (!enc || !enc.ciphertext) continue
-    participants.push({
-      tag: 'to',
-      attrs: { jid: jid },
-      content: [{
-        tag: 'enc',
-        attrs: { v: '2', type: enc.type, mediatype: 'chat_theme' },
-        content: enc.ciphertext,
-      }],
-    })
-  }
-  if (!participants.length) throw new Error('no device encrypted')
-  console.log('[GTHEME-DM] to=' + dmJid + ' devices=' + deviceJids.length + ' encrypted=' + participants.length)
-  const addressingMode = server === 'lid' ? 'lid' : 'pn'
+  const enc = await conn.signalRepository.encryptMessage({ jid: dmJid, data: padded })
+  if (!enc || !enc.ciphertext) throw new Error('encryptMessage returned nothing')
+  console.log('[GTHEME-DM] to=' + dmJid + ' encType=' + enc.type)
   await conn.sendNode({
     tag: 'message',
     attrs: {
       id: baileys.generateMessageIDV2(me.id),
       to: dmJid,
       type: 'media',
-      addressing_mode: addressingMode,
     },
     content: [{
-      tag: 'participants',
-      attrs: {},
-      content: participants,
+      tag: 'enc',
+      attrs: { v: '2', type: enc.type, mediatype: 'chat_theme' },
+      content: enc.ciphertext,
     }],
   })
 }
