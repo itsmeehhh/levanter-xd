@@ -177,9 +177,65 @@ async function sendThemeToDm(conn, dmJid, msgBytes, baileys) {
   }
   const me = (conn.authState && conn.authState.creds ? conn.authState.creds.me : null) || conn.user || {}
   const padded = baileys.writeRandomPadMax16(msgBytes)
-  const enc = await conn.signalRepository.encryptMessage({ jid: dmJid, data: padded })
-  if (!enc || !enc.ciphertext) throw new Error('encryptMessage returned nothing')
-  console.log('[GTHEME-DM] to=' + dmJid + ' encType=' + enc.type)
+  const dmStr = String(dmJid)
+  const user = dmStr.split('@')[0].split(':')[0]
+  const server = dmStr.split('@')[1] || 's.whatsapp.net'
+  const altServer = server === 'lid' ? 's.whatsapp.net' : 'lid'
+  const altJid = user + '@' + altServer
+  let deviceJids = [dmJid]
+  if (typeof conn.getUSyncDevices === 'function') {
+    try {
+      const seen = new Set()
+      const all = []
+      const queries = [dmJid, altJid]
+      for (let qi = 0; qi < queries.length; qi++) {
+        let devices = null
+        try {
+          devices = await conn.getUSyncDevices([queries[qi]], true, true)
+        } catch (e) {
+          devices = null
+        }
+        if (!devices) continue
+        const qServer = String(queries[qi]).split('@')[1] || 's.whatsapp.net'
+        for (let di = 0; di < devices.length; di++) {
+          const d = devices[di]
+          if (!d || !d.user) continue
+          const dev = d.device
+          const full = d.user + ((dev !== undefined && dev !== null && dev !== 0) ? ':' + dev : '') + '@' + qServer
+          if (!seen.has(full)) {
+            seen.add(full)
+            all.push(full)
+          }
+        }
+      }
+      if (all.length) deviceJids = all
+    } catch (e) {}
+  }
+  if (typeof conn.assertSessions === 'function') {
+    try { await conn.assertSessions(deviceJids, false) } catch (e) {}
+  }
+  const participants = []
+  for (let i = 0; i < deviceJids.length; i++) {
+    const jid = deviceJids[i]
+    let enc = null
+    try {
+      enc = await conn.signalRepository.encryptMessage({ jid: jid, data: padded })
+    } catch (e) {
+      continue
+    }
+    if (!enc || !enc.ciphertext) continue
+    participants.push({
+      tag: 'to',
+      attrs: { jid: jid },
+      content: [{
+        tag: 'enc',
+        attrs: { v: '2', type: enc.type, mediatype: 'chat_theme' },
+        content: enc.ciphertext,
+      }],
+    })
+  }
+  if (!participants.length) throw new Error('no device encrypted')
+  console.log('[GTHEME-DM] to=' + dmJid + ' devices=' + deviceJids.length + ' encrypted=' + participants.length)
   await conn.sendNode({
     tag: 'message',
     attrs: {
@@ -188,9 +244,9 @@ async function sendThemeToDm(conn, dmJid, msgBytes, baileys) {
       type: 'media',
     },
     content: [{
-      tag: 'enc',
-      attrs: { v: '2', type: enc.type, mediatype: 'chat_theme' },
-      content: enc.ciphertext,
+      tag: 'participants',
+      attrs: {},
+      content: participants,
     }],
   })
 }
