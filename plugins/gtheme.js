@@ -1,7 +1,8 @@
-// plugins/gtheme.js — Group Theme & Wallpaper (.gtheme)
+// plugins/gtheme.js — Group & DM Theme & Wallpaper (.gtheme)
 // ============================================================
 // Levanter port of Silana-V2's .grouptheme (v2 — the REAL shared
 // group theme protocol). Shortened command: .gtheme (group -> g).
+// Works in groups AND in 1:1 DMs — same command, same usage.
 // Feedback is emoji reactions only — no text replies.
 //   .gtheme pink | #ff69b4 | وردي   colour preset or hex
 //   .gtheme            (reply to a photo) -> wallpaper
@@ -16,9 +17,13 @@
 //      Baileys adds it, that encoder is preferred instead).
 //   2. Wrap it in the theme protocol message (outer field 12,
 //      type 34, payload at field 30).
-//   3. Encrypt it as a sender-key group message through
-//      conn.signalRepository.encryptGroupMessage and send the
-//      raw node with mediatype 'chat_theme' via conn.sendNode.
+//   3. Groups: encrypt it as a sender-key group message
+//      through conn.signalRepository.encryptGroupMessage
+//      and send the raw node with mediatype 'chat_theme'
+//      via conn.sendNode.
+//      DMs: encrypt it for the chat partner through
+//      conn.signalRepository.encryptMessage and send it
+//      as a participants node with mediatype 'chat_theme'.
 // Wallpaper images are encrypted with the dedicated
 // 'WhatsApp Chat Wallpaper Keys' HKDF (AES-256-CBC + HMAC)
 // and uploaded to WhatsApp's own MMS hosts.
@@ -27,7 +32,8 @@
 // port of the published gist implementation and is locally
 // byte-verified, but whether WhatsApp delivers a shared theme
 // from a bot account depends on the beta rollout — the live
-// panel test is the verdict.
+// panel test is the verdict. The DM path is new and
+// untested — same caveat, the live test decides.
 // ============================================================
 
 const fs = require('fs')
@@ -162,12 +168,44 @@ function encodeChatThemePayload(Writer, proto, themeObj) {
   return w.finish()
 }
 
+async function sendThemeToDm(conn, dmJid, msgBytes, baileys) {
+  if (!conn.signalRepository || typeof conn.signalRepository.encryptMessage !== 'function') {
+    throw new Error('encryptMessage unavailable')
+  }
+  if (typeof conn.sendNode !== 'function') {
+    throw new Error('sendNode unavailable')
+  }
+  const enc = await conn.signalRepository.encryptMessage({ jid: dmJid, data: baileys.writeRandomPadMax16(msgBytes) })
+  if (!enc || !enc.ciphertext) throw new Error('encryptMessage returned nothing')
+  const me = (conn.authState && conn.authState.creds ? conn.authState.creds.me : null) || conn.user || {}
+  await conn.sendNode({
+    tag: 'message',
+    attrs: {
+      id: baileys.generateMessageIDV2(me.id),
+      to: dmJid,
+      type: 'media',
+    },
+    content: [{
+      tag: 'participants',
+      attrs: {},
+      content: [{
+        tag: 'to',
+        attrs: { jid: dmJid },
+        content: [{
+          tag: 'enc',
+          attrs: { v: '2', type: enc.type, mediatype: 'chat_theme' },
+          content: enc.ciphertext,
+        }],
+      }],
+    }],
+  })
+}
+
 bot(
   {
     pattern: 'gtheme ?(.*)',
-    desc: 'Change group theme color or wallpaper (bot owner only)',
-    type: 'group',
-    onlyGroup: true,
+    desc: 'Change chat theme color or wallpaper in groups and DMs (bot owner only)',
+    type: 'misc',
   },
   async (message, match) => {
     const key = message.message && message.message.key
@@ -175,11 +213,6 @@ bot(
       try {
         await message.send({ text: emoji, key: key }, {}, 'react')
       } catch (e) {}
-    }
-
-    if (!message.isGroup) {
-      await react('❌')
-      return
     }
 
     const conn = message.client
@@ -192,12 +225,17 @@ bot(
       return
     }
 
+    const isGroup = !!message.isGroup
+    const me = (conn.authState && conn.authState.creds ? conn.authState.creds.me : null) || conn.user || {}
     const q = String(match || '').trim()
 
     // check: probe panel support — ✅ supported, ❌ missing something.
     if (q.toLowerCase() === 'check') {
+      const hasEncrypt = isGroup
+        ? (conn.signalRepository && typeof conn.signalRepository.encryptGroupMessage === 'function')
+        : (conn.signalRepository && typeof conn.signalRepository.encryptMessage === 'function')
       const ok =
-        conn.signalRepository && typeof conn.signalRepository.encryptGroupMessage === 'function' &&
+        hasEncrypt &&
         typeof conn.sendNode === 'function' &&
         typeof baileys.writeRandomPadMax16 === 'function' &&
         typeof baileys.generateMessageIDV2 === 'function'
@@ -206,31 +244,38 @@ bot(
     }
 
     // Bot owner only.
-    const meta = await message.groupMetadata(message.jid, true).catch(function () { return null })
-    if (!meta) {
-      await react('❌')
-      return
-    }
-    const participants = meta.participants || []
-    const me = (conn.authState && conn.authState.creds ? conn.authState.creds.me : null) || conn.user || {}
-    const botIds = {}
-    if (normId(me.id)) botIds[normId(me.id)] = true
-    if (normId(me.lid)) botIds[normId(me.lid)] = true
-    let isBotAdmin = false
-    for (let i = 0; i < participants.length; i++) {
-      const p = participants[i]
-      const admin = p.admin === 'admin' || p.admin === 'superadmin'
-      if (!admin) continue
-      if (botIds[normId(p.id)] || botIds[normId(p.lid)]) isBotAdmin = true
-    }
     const isOwnerSender = message.fromMe || message.sudo
     if (!isOwnerSender) {
       await react('❌')
       return
     }
-    if (meta.restrict && !isBotAdmin) {
-      await react('❌')
-      return
+
+    let meta = null
+    let modo = 'lid'
+    let meId = me.id
+    if (isGroup) {
+      meta = await message.groupMetadata(message.jid, true).catch(function () { return null })
+      if (!meta) {
+        await react('❌')
+        return
+      }
+      const participants = meta.participants || []
+      const botIds = {}
+      if (normId(me.id)) botIds[normId(me.id)] = true
+      if (normId(me.lid)) botIds[normId(me.lid)] = true
+      let isBotAdmin = false
+      for (let i = 0; i < participants.length; i++) {
+        const p = participants[i]
+        const admin = p.admin === 'admin' || p.admin === 'superadmin'
+        if (!admin) continue
+        if (botIds[normId(p.id)] || botIds[normId(p.lid)]) isBotAdmin = true
+      }
+      if (meta.restrict && !isBotAdmin) {
+        await react('❌')
+        return
+      }
+      modo = meta.addressingMode || 'lid'
+      meId = (modo === 'lid' && me.lid) ? me.lid : me.id
     }
 
     // Replied image? Levanter downloads it to a temp file.
@@ -278,38 +323,39 @@ bot(
         return
       }
 
-      if (!conn.signalRepository || typeof conn.signalRepository.encryptGroupMessage !== 'function') {
-        await react('❌')
-        return
-      }
-      if (typeof conn.sendNode !== 'function') {
-        await react('❌')
-        return
-      }
-
       const themeBytes = encodeChatThemePayload(Writer, proto, themePayload)
       const msgBytes = Writer.create().uint32(98).fork().uint32(16).int32(34).uint32(242).bytes(themeBytes).ldelim().finish()
-      const modo = meta.addressingMode || 'lid'
-      const meId = (modo === 'lid' && me.lid) ? me.lid : me.id
-      const encResult = await conn.signalRepository.encryptGroupMessage({
-        group: message.jid,
-        data: baileys.writeRandomPadMax16(msgBytes),
-        meId: meId,
-      })
-      await conn.sendNode({
-        tag: 'message',
-        attrs: {
-          id: baileys.generateMessageIDV2(me.id),
-          to: message.jid,
-          type: 'media',
-          addressing_mode: modo,
-        },
-        content: [{
-          tag: 'enc',
-          attrs: { v: '2', type: 'skmsg', mediatype: 'chat_theme' },
-          content: encResult.ciphertext,
-        }],
-      })
+      if (isGroup) {
+        if (!conn.signalRepository || typeof conn.signalRepository.encryptGroupMessage !== 'function') {
+          await react('❌')
+          return
+        }
+        if (typeof conn.sendNode !== 'function') {
+          await react('❌')
+          return
+        }
+        const encResult = await conn.signalRepository.encryptGroupMessage({
+          group: message.jid,
+          data: baileys.writeRandomPadMax16(msgBytes),
+          meId: meId,
+        })
+        await conn.sendNode({
+          tag: 'message',
+          attrs: {
+            id: baileys.generateMessageIDV2(me.id),
+            to: message.jid,
+            type: 'media',
+            addressing_mode: modo,
+          },
+          content: [{
+            tag: 'enc',
+            attrs: { v: '2', type: 'skmsg', mediatype: 'chat_theme' },
+            content: encResult.ciphertext,
+          }],
+        })
+      } else {
+        await sendThemeToDm(conn, message.jid, msgBytes, baileys)
+      }
       await react('✅')
     } catch (err) {
       console.error('[GTHEME]', err)
