@@ -176,50 +176,42 @@ async function sendThemeToDm(conn, dmJid, msgBytes, baileys) {
     throw new Error('sendNode unavailable')
   }
   const me = (conn.authState && conn.authState.creds ? conn.authState.creds.me : null) || conn.user || {}
-  const padded = baileys.writeRandomPadMax16(msgBytes)
   const dmStr = String(dmJid)
-  const user = dmStr.split('@')[0].split(':')[0]
   const server = dmStr.split('@')[1] || 's.whatsapp.net'
-  const altServer = server === 'lid' ? 's.whatsapp.net' : 'lid'
-  const altJid = user + '@' + altServer
   let deviceJids = [dmJid]
   if (typeof conn.getUSyncDevices === 'function') {
     try {
-      const seen = new Set()
-      const all = []
-      const queries = [dmJid, altJid]
-      for (let qi = 0; qi < queries.length; qi++) {
-        let devices = null
-        try {
-          devices = await conn.getUSyncDevices([queries[qi]], true, true)
-        } catch (e) {
-          devices = null
-        }
-        if (!devices) continue
-        const qServer = String(queries[qi]).split('@')[1] || 's.whatsapp.net'
-        for (let di = 0; di < devices.length; di++) {
-          const d = devices[di]
+      const devices = await Promise.race([
+        conn.getUSyncDevices([dmJid], true, true),
+        new Promise(function (resolve) { setTimeout(function () { resolve(null) }, 8000) }),
+      ])
+      if (devices && devices.length) {
+        const built = []
+        for (let i = 0; i < devices.length; i++) {
+          const d = devices[i]
           if (!d || !d.user) continue
           const dev = d.device
-          const full = d.user + ((dev !== undefined && dev !== null && dev !== 0) ? ':' + dev : '') + '@' + qServer
-          if (!seen.has(full)) {
-            seen.add(full)
-            all.push(full)
-          }
+          const full = d.user + ((dev !== undefined && dev !== null && dev !== 0) ? ':' + dev : '') + '@' + server
+          built.push(full)
         }
+        if (built.length) deviceJids = [...new Set(built)]
       }
-      if (all.length) deviceJids = all
     } catch (e) {}
   }
   if (typeof conn.assertSessions === 'function') {
-    try { await conn.assertSessions(deviceJids, false) } catch (e) {}
+    try {
+      await Promise.race([
+        conn.assertSessions(deviceJids, false),
+        new Promise(function (resolve) { setTimeout(function () { resolve(null) }, 8000) }),
+      ])
+    } catch (e) {}
   }
   const participants = []
   for (let i = 0; i < deviceJids.length; i++) {
     const jid = deviceJids[i]
     let enc = null
     try {
-      enc = await conn.signalRepository.encryptMessage({ jid: jid, data: padded })
+      enc = await conn.signalRepository.encryptMessage({ jid: jid, data: msgBytes })
     } catch (e) {
       continue
     }
