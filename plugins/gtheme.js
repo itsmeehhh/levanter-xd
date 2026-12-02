@@ -177,49 +177,9 @@ async function sendThemeToDm(conn, dmJid, msgBytes, baileys) {
   }
   const me = (conn.authState && conn.authState.creds ? conn.authState.creds.me : null) || conn.user || {}
   const padded = baileys.writeRandomPadMax16(msgBytes)
-  const dmStr = String(dmJid)
-  const atParts = dmStr.split('@')
-  const server = atParts[1] || 's.whatsapp.net'
-  let deviceJids = [dmJid]
-  if (typeof conn.getUSyncDevices === 'function') {
-    try {
-      const devices = await conn.getUSyncDevices([dmJid], true, true)
-      if (devices && devices.length) {
-        const built = []
-        for (const d of devices) {
-          const user = d && d.user
-          if (!user) continue
-          const device = d.device
-          const full = user + ((device !== undefined && device !== null && device !== 0) ? ':' + device : '') + '@' + server
-          built.push(full)
-        }
-        if (built.length) deviceJids = [...new Set(built)]
-      }
-    } catch (e) {}
-  }
-  if (typeof conn.assertSessions === 'function') {
-    try { await conn.assertSessions(deviceJids, false) } catch (e) {}
-  }
-  const participants = []
-  for (const jid of deviceJids) {
-    let enc = null
-    try {
-      enc = await conn.signalRepository.encryptMessage({ jid: jid, data: padded })
-    } catch (e) {
-      continue
-    }
-    if (!enc || !enc.ciphertext) continue
-    participants.push({
-      tag: 'to',
-      attrs: { jid: jid },
-      content: [{
-        tag: 'enc',
-        attrs: { v: '2', type: enc.type, mediatype: 'chat_theme' },
-        content: enc.ciphertext,
-      }],
-    })
-  }
-  if (!participants.length) throw new Error('no device encrypted')
+  const enc = await conn.signalRepository.encryptMessage({ jid: dmJid, data: padded })
+  if (!enc || !enc.ciphertext) throw new Error('encryptMessage returned nothing')
+  console.log('[GTHEME-DM] to=' + dmJid + ' encType=' + enc.type)
   await conn.sendNode({
     tag: 'message',
     attrs: {
@@ -228,9 +188,9 @@ async function sendThemeToDm(conn, dmJid, msgBytes, baileys) {
       type: 'media',
     },
     content: [{
-      tag: 'participants',
-      attrs: {},
-      content: participants,
+      tag: 'enc',
+      attrs: { v: '2', type: enc.type, mediatype: 'chat_theme' },
+      content: enc.ciphertext,
     }],
   })
 }
