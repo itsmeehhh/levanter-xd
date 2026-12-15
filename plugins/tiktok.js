@@ -19,6 +19,9 @@ bot(
     }
 
     if (result.length === 1) {
+      if (result[0].buffer) {
+        return await message.send(result[0].buffer, { quoted: message.data }, 'video')
+      }
       return await message.sendFromUrl(result[0].url, { quoted: message.data })
     }
 
